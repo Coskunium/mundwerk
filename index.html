@@ -187,6 +187,26 @@ html{-webkit-text-size-adjust:100%}button,summary,label{touch-action:manipulatio
 @media (max-width:560px){.actions{gap:8px}.actions .act{flex:1 1 0;justify-content:center;min-height:48px;padding-inline:10px}
   .actions .act.pri{flex:1 1 100%;min-height:60px;font-size:1.08rem;border-radius:16px}
   .cta .btn{flex:1 1 100%;justify-content:center;min-height:54px}}
+.act[disabled]{opacity:.55;cursor:default}
+.lvl{display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line);padding-top:14px}
+.lvl-h{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;font-weight:600}
+.seg3{display:inline-flex;background:var(--sunk);border-radius:12px;padding:3px;gap:2px}
+.seg3 button{border:0;background:none;border-radius:9px;padding:8px 14px;font-weight:500;color:var(--muted);min-height:40px}
+.seg3 button.on{background:var(--surface);color:var(--ink);font-weight:600;box-shadow:0 0 0 1px var(--line)}
+.link{border:0;background:none;padding:0;color:var(--accent);font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.goal .big small{display:block;margin:8px 0 0}
+.prog{height:12px;border-radius:6px;background:var(--sunk);overflow:hidden;margin-top:12px}
+.prog b{display:block;height:100%;background:var(--accent);min-width:3px}
+.miles{list-style:none;margin:0 0 12px;padding:0;display:flex;flex-direction:column}
+.miles li{display:grid;grid-template-columns:9.5rem minmax(0,1fr);gap:4px 14px;padding:10px 0;border-top:1px solid var(--line);align-items:baseline}
+.miles li:first-child{border-top:0;padding-top:0}
+.miles .when{font-family:var(--mono);font-size:.84rem;color:var(--accent);white-space:nowrap}
+.miles .what{color:var(--muted);min-width:0;overflow-wrap:anywhere}
+.miles .what b{color:var(--ink);font-weight:600;display:block}
+.miles li.done .when{color:var(--ok)}
+.goal .sum .big small{display:inline;margin:0 0 0 5px;font-size:.8rem}
+.goal .steprow{grid-template-columns:6.4rem minmax(0,1fr) 3.4rem}
+@media (max-width:480px){.miles li{grid-template-columns:minmax(0,1fr)}.lvl-h{flex-direction:column;align-items:stretch}.seg3{display:flex}.seg3 button{flex:1 1 0;padding-inline:6px}}
 #toast{position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:.9rem;max-width:min(92vw,520px);z-index:20}
 </style>
 
@@ -211,6 +231,8 @@ window.MW_WEB=true;
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 const UA=navigator.userAgent||'';
 const ANDROID=/Android/i.test(UA);
+const IOS=!ANDROID&&(/iPhone|iPad|iPod/i.test(UA)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1));
+const INAPP=/FBAN|FBAV|Instagram|; wv\)/i.test(UA);
 const KEY='mundwerk.key';
 const getKey=()=>{try{return (localStorage.getItem(KEY)||'').trim()}catch(e){return ''}};
 
@@ -218,7 +240,9 @@ const getKey=()=>{try{return (localStorage.getItem(KEY)||'').trim()}catch(e){ret
 function makeDictation(){
   const hP=new Set(),hF=new Set(),hS=new Set();
   const emit=(set,e)=>set.forEach(h=>{try{h(e)}catch(_){}});
-  let st='idle',rec=null,want=false,live=false,restart=false,gotText=false,stopReason='stopped',waiters=[],sRes=null,sRej=null,fails=0,rounds=0,lang='en-US';
+  let st='idle',rec=null,want=false,live=false,restart=false,gotText=false,stopReason='stopped',waiters=[],sRes=null,sRej=null,fails=0,rounds=0,quick=0,tOpen=0,lang='en-US';
+  // what the engine reported during the last start: lets the app say why nothing was heard
+  const dg={started:0,sound:0,results:0,err:''};
   const setS=(s,reason)=>{if(s===st&&s!=='idle')return;const was=st;st=s;if(s==='idle'&&was==='idle')return;emit(hS,reason?{state:s,reason}:{state:s})};
   const CODE={'not-allowed':'not_granted','service-not-allowed':'not_granted','language-not-supported':'unavailable'};
   const settle=()=>{const w=waiters;waiters=[];w.forEach(f=>f())};
@@ -230,14 +254,15 @@ function makeDictation(){
     // Android Chrome repeats earlier text in continuous mode, so it gets one utterance per run and is restarted.
     r.continuous=!ANDROID;
     let sent=[],pend='',err='';
-    r.onstart=()=>{if(r!==rec)return;fails=0;live=true;setS('listening');if(sRes){const f=sRes;sRes=sRej=null;f()}};
-    r.onresult=e=>{if(r!==rec)return;let fin='',interim='';
+    r.onstart=()=>{if(r!==rec)return;tOpen=Date.now();dg.started++;live=true;setS('listening');if(sRes){const f=sRes;sRes=sRej=null;f()}};
+    r.onsoundstart=r.onspeechstart=()=>{if(r===rec)dg.sound++};
+    r.onresult=e=>{if(r!==rec)return;dg.results++;fails=0;quick=0;let fin='',interim='';
       for(let i=0;i<e.results.length;i++){const x=e.results[i],t=x[0]?x[0].transcript:'';if(x.isFinal)fin+=' '+t;else interim+=' '+t}
       const fw=words(fin);let k=0;while(k<sent.length&&k<fw.length&&sent[k].toLowerCase()===fw[k].toLowerCase())k++;
       const add=fw.slice(k);sent=fw;interim=interim.replace(/\s+/g,' ').trim();
       if(add.length){gotText=true;pend='';emit(hP,{text:''});emit(hF,{text:' '+add.join(' ')})}
       if(interim){pend=interim;emit(hP,{text:interim})}else if(add.length)pend=''};
-    r.onerror=e=>{if(r!==rec)return;err=(e&&e.error)||'error'};
+    r.onerror=e=>{if(r!==rec)return;err=(e&&e.error)||'error';if(err!=='no-speech'&&err!=='aborted')dg.err=err};
     r.onend=()=>{if(r!==rec)return;rec=null;
       // Safari sometimes ends without ever marking the last phrase final.
       if(pend){gotText=true;emit(hP,{text:''});emit(hF,{text:' '+pend});pend=''}else emit(hP,{text:''});
@@ -245,11 +270,14 @@ function makeDictation(){
       if(!want){toIdle(stopReason);return}
       if(!live){toIdle(code||'upstream_error');return}
       if(code==='unavailable'){toIdle(code);return}
-      if(code==='not_granted'){toIdle(rounds?'ended':'not_granted');return}   // a refused silent restart is not a refused microphone
+      if(code==='not_granted'){toIdle(rounds||gotText?'ended':'not_granted');return}   // a refused silent restart is not a refused microphone
       if(!restart&&gotText){toIdle('ended');return}
-      if(err&&err!=='no-speech'&&err!=='aborted'&&++fails>=3){toIdle('upstream_error');return}
+      // An engine that starts and then reports a fault (no service, no microphone) must end loudly, not restart forever.
+      if(err==='audio-capture'){toIdle(gotText?'ended':'upstream_error');return}
+      if(err&&err!=='no-speech'&&err!=='aborted'){if(++fails>=2){toIdle(gotText?'ended':'upstream_error');return}}
+      else if(!err&&Date.now()-tOpen<350&&++quick>=4){toIdle(gotText?'ended':'upstream_error');return}
       if(++rounds>120){toIdle('ended');return}
-      setTimeout(()=>{if(want&&!rec)try{open();rec.start()}catch(e){toIdle('ended')}},80)};
+      setTimeout(()=>{if(want&&!rec)try{open();rec.start()}catch(e){toIdle('ended')}},err?250:80)};
   }
   return{
     hint(o){restart=!!(o&&o.restart)},
@@ -257,7 +285,7 @@ function makeDictation(){
       if(st==='listening')return Promise.resolve();
       if(!SR)return Promise.reject({code:'unavailable',message:'no speech recognition'});
       const l=(o&&o.language)||'en';lang=l.length===2?(l==='en'?'en-US':l):l;
-      want=true;live=false;gotText=false;fails=0;rounds=0;stopReason='stopped';setS('starting');
+      want=true;live=false;gotText=false;fails=0;rounds=0;quick=0;dg.started=dg.sound=dg.results=0;dg.err='';stopReason='stopped';setS('starting');
       return new Promise((res,rej)=>{sRes=res;sRej=rej;
         try{if(rec){try{rec.onend=null;rec.abort()}catch(_){}rec=null}open();rec.start()}
         catch(e){rec=null;toIdle(e&&e.name==='NotAllowedError'?'not_granted':'upstream_error')}})},
@@ -268,9 +296,10 @@ function makeDictation(){
         if(!rec){toIdle('stopped');return}
         const r=rec;if(st==='listening')setS('finishing');
         try{r.stop()}catch(_){}
-        setTimeout(()=>{if(rec===r)try{r.abort()}catch(_){}},1500);
-        setTimeout(()=>{if(rec===r){rec=null;toIdle('stopped')}},2600)})},
+        setTimeout(()=>{if(rec===r)try{r.abort()}catch(_){}},900);
+        setTimeout(()=>{if(rec===r){rec=null;toIdle('stopped')}},1500)})},
     active:()=>st!=='idle',
+    diag:()=>({started:dg.started,sound:dg.sound,results:dg.results,err:dg.err}),
     onPartial(h){hP.add(h);return()=>hP.delete(h)},
     onFinal(h){hF.add(h);return()=>hF.delete(h)},
     onState(h){hS.add(h);return()=>hS.delete(h)},
@@ -312,7 +341,7 @@ window.claude={
   web:{hasKey:()=>!!getKey(),
     setKey(k){try{k=String(k||'').trim();if(k)localStorage.setItem(KEY,k);else localStorage.removeItem(KEY)}catch(e){}},
     test:()=>callClaude('Reply with the single word: ok',{modelTier:'quick',maxTokens:400}),
-    android:ANDROID,
+    android:ANDROID,ios:IOS,inapp:INAPP,
     standalone:()=>(window.matchMedia&&matchMedia('(display-mode: standalone)').matches)||navigator.standalone===true}
 };
 })();
@@ -333,7 +362,7 @@ let D=null,ORDER=[],S=null,ses=null;
 const PH=[
  {d:[1,10],st:1,p:[1,8],c:[0,30],sc:[1,2],pr:['P1','P2'],goal:'20 Sekunden über dich sprechen, ganz ohne Deutsch'},
  {d:[11,20],st:2,p:[9,16],c:[30,60],sc:[3,6,19],pr:['P3','P4'],goal:'Eine Minute Gespräch mit einem Fremden überstehen'},
- {d:[21,31],st:3,p:[17,22],c:[60,85],sc:[4,5,20],pr:['P5','P6'],goal:'Fünf Fragen stellen, ohne Vorlage'},
+ {d:[21,31],st:3,p:[17,22],c:[60,85],sc:[4,5,20,26],pr:['P5','P6'],goal:'Fünf Fragen stellen, ohne Vorlage'},
  {d:[32,42],st:4,p:[23,26],c:[85,105],sc:[7,8,9],pr:['P7','P8'],goal:'Bestellen und bezahlen ohne Hilfe'},
  {d:[43,54],st:5,p:[27,30],c:[105,120],sc:[10,11,12],pr:['P9','P10'],goal:'Eine Geschichte in der Vergangenheit erzählen'},
  {d:[55,66],st:6,p:[31,34],c:[120,135],sc:[13,14,15,21],pr:['P11','P1'],goal:'Drei Minuten freies Gespräch'},
@@ -363,7 +392,17 @@ const SCDE={1:['Kaffee bestellen','Bestell ein Getränk, beantworte eine Rückfr
 22:['Sich im Hotel höflich beschweren','Beschwer dich, ohne unhöflich zu werden, sag was du willst und nimm die Lösung an oder nicht.'],
 23:['Erster Tag: Smalltalk mit Kollegen','Antworte, frag zurück und steig in ein Thema ein, das du nicht angefangen hast.'],
 24:['Meinungen austauschen: Essen, Filme, Städte','Sag deine Meinung, widersprich höflich, gib einen Grund an und gib in einem Punkt nach.'],
-25:['Freies Gespräch: dein Leben, deine Pläne','Führ ein freies Gespräch über gestern, heute und morgen – und stell pro Runde zwei Fragen zurück.']};
+25:['Freies Gespräch: dein Leben, deine Pläne','Führ ein freies Gespräch über gestern, heute und morgen – und stell pro Runde zwei Fragen zurück.'],
+26:['Eine Passantin fragt dich nach dem Weg','Am Gleis spricht dich eine Frau mit Koffer an. Diesmal erklärst du den Weg und beantwortest ihre Rückfragen.']};
+/* Who you talk to in each scene: role, woman or man, how fast they speak, accent. */
+const WHO={1:['Barista','f',1,'US'],2:['Mann an der Haltestelle','m',.95,'GB'],3:['Passantin','f',1.08,'GB'],4:['Mann am Fahrkartenschalter','m',1.05,'GB'],5:['Rezeptionistin','f',.95,'US'],6:['Backpacker in der Küche','m',1.05,'AU'],
+ 7:['Kellnerin','f',1,'US'],8:['Kellner','m',1,'US'],9:['Verkäuferin','f',1.05,'GB'],10:['Apotheker','m',.9,'GB'],11:['Frau am Check-in','f',1.1,'US'],12:['Bahnmitarbeiter','m',1.05,'GB'],13:['Frau am Telefon','f',1.1,'GB'],
+ 14:['Partygast','m',1.05,'US'],15:['Neue Bekannte','f',1,'US'],16:['Bekannter','m',.95,'AU'],17:['Kollegin','f',1.05,'US'],18:['Neuer Freund','m',1,'US'],19:['Passantin','f',1,'GB'],20:['Einheimischer, der schnell redet','m',1.2,'GB'],
+ 21:['Ärztin','f',.9,'US'],22:['Hotelmanager','m',1,'GB'],23:['Kollege','m',1.05,'US'],24:['Freundin','f',1.1,'US'],25:['Bekannte','f',1,'GB'],26:['Passantin am Gleis','f',1.05,'GB']};
+function persona(sc){const w=WHO[sc.id]||['Gesprächspartnerin','f',1,'US'],pg=S.set.pg||'auto',pt=S.set.ptempo||'auto';let g=w[1],label=w[0];
+  if(pg!=='auto'&&pg!==g){g=pg;label=g==='m'?'ein Mann':'eine Frau'}
+  const rate=pt==='slow'?.82:pt==='norm'?1:pt==='fast'?1.18:+(w[2]*byLv([.92,1,1.08])).toFixed(2);
+  return{label,g,acc:w[3],rate,pace:rate<.9?'spricht langsam':rate>=1.1?'spricht schnell':'normales Tempo'}}
 const PRDE={P1:'th: stimmlos /θ/ und stimmhaft /ð/',P2:'/w/ gegen /v/',P3:'Stimmhafte Endkonsonanten (keine Auslautverhärtung)',P4:'/æ/ gegen /ɛ/',P5:'Das englische /r/',P6:'-ed-Endungen: /t/, /d/, /ɪd/',P7:'s + Konsonant am Wortanfang (sp-, st-, sl-)',P8:'/ʃ/ gegen /s/ und /tʃ/',P9:'/z/ am Wortanfang und Plural-s',P10:'/iː/ gegen /ɪ/',P11:'-ing /ŋ/ und th in kleinen Wörtern',P12:'Satzrhythmus, Schwa und Wortbetonung'};
 const prLabel=p=>PRDE[p.id]||p.label;
 const RUNG=['Neu','Nachsprechen','Vorlesen','Abrufen','Auf Tempo','Spontan'];
@@ -371,10 +410,19 @@ const BN=['Laut','Bausteine','Muster','Gespräch','Auswertung'];
 const BUD={30:[3,11,4,8,4],10:[0,5,0,4,1]};
 const MINB={30:[1.5,4,2,5,0],10:[0,3,0,3,0]};
 const TH={shadow:{ok:.8,near:.6},read:{ok:.85,near:.65},recall:{ok:.9,near:.7}};
+/* Difficulty: 1 gentle, 2 demanding, 3 hard. It changes how much is new per day, how fast a sentence
+   has to be recalled, how strictly the recognition counts, and how the partner talks. */
+const LV=()=>clamp((S&&S.set&&+S.set.lvl)||1,1,3);
+const byLv=a=>a[LV()-1];
+const LVN=['Sanft','Fordernd','Hart'];
+const LVD=['Neue Sätze erst nachsprechen, dann vorlesen, dann abrufen. Du hast Zeit zum Überlegen.',
+ 'Die Hälfte mehr neue Sätze pro Tag. Das Vorlesen entfällt, die Erkennung zählt strenger und du musst schneller antworten.',
+ 'Doppelt so viele neue Sätze, jeder wird sofort aus dem Deutschen abgerufen. Kaum Bedenkzeit, die Erkennung verlangt fast jedes Wort, dein Gegenüber spricht schneller und mit Claude-Schlüssel normales Alltagsenglisch.'];
+const thOf=mode=>{const b=TH[mode],d=(LV()-1)*.05;return{ok:Math.min(.97,b.ok+d),near:Math.min(.9,b.near+d)}};
 
 /* ---------- state ---------- */
 const LS='mundwerk.v1';
-const fresh=()=>({v:1,u:0,name:'',cur:1,lastDone:0,items:{},rep:[],repN:0,pat:{},log:[],set:{rate:1,voice:'buttery',pvoice:'glassy',showText:false}});
+const fresh=()=>({v:1,u:0,name:'',cur:1,lastDone:0,items:{},rep:[],repN:0,pat:{},log:[],set:{rate:1,voice:'buttery',pvoice:'glassy',showText:false,lvl:1,mv:'alt',pg:'auto',ptempo:'auto'}});
 function adopt(o){const f=fresh();const s=Object.assign(f,o||{});s.set=Object.assign(fresh().set,(o&&o.set)||{});for(const k of ['items','pat'])if(!s[k]||typeof s[k]!=='object')s[k]={};for(const k of ['rep','log'])if(!Array.isArray(s[k]))s[k]=[];return s}
 function loadLocal(){try{return JSON.parse(localStorage.getItem(LS))}catch(e){return null}}
 function saveLocal(){try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){}}
@@ -432,7 +480,7 @@ function dueList(td){const pr=(id,st)=>((td-st.d+1)/Math.max(1,st.i))*(id[0]==='
   return Object.keys(S.items).filter(id=>S.items[id].d<=td&&item(id)).sort((a,b)=>pr(b,S.items[b])-pr(a,S.items[a]))}
 function nextNew(n,skip){const out=[];if(n<=0)return out;for(const id of ORDER){if(S.items[id]||(skip&&skip.has(id)))continue;out.push(id);if(out.length>=n)break}return out}
 function lastGap(td){const l=S.log[S.log.length-1];return l?td-l.d:0}
-function newQuota(pl,dueN,mode,td){let n=pl.quota;if(dueN>120)n=0;else if(dueN>60)n=Math.min(n,3);if(mode===10)n=Math.min(n,4);if(lastGap(td)>=7)n=0;return n}
+function newQuota(pl,dueN,mode,td){let n=Math.round(pl.quota*byLv([1,1.5,2]));if(dueN>120)n=0;else if(dueN>60)n=Math.min(n,3);if(mode===10)n=Math.min(n,byLv([4,6,8]));if(lastGap(td)>=7)n=0;return n}
 const RF=[.6,.6,.6,.9,1,1.2];
 function gradeItem(st,g,td){st.n=(st.n||0)+1;
   if(g===1){st.l=(st.l||0)+1;st.e=Math.max(1.3,st.e-.2);st.i=Math.max(1,Math.round(st.i*.35));st.r=Math.max(1,st.r-1);
@@ -441,7 +489,7 @@ function gradeItem(st,g,td){st.n=(st.n||0)+1;
     ni=Math.max(st.i+1,ni);if(g===2)st.e=Math.max(1.3,st.e-.15);if(g===4)st.e=Math.min(2.8,st.e+.1);
     if(ni>7)ni=Math.round(ni*(.95+Math.random()*.1));st.i=Math.min(210,ni);if(g>=3&&st.r<4)st.r++}
   st.d=td+st.i}
-function toGrade(res,mode,st){if(res.v==='fail')return 1;if(res.v==='near')return 2;if(mode!=='recall'||res.lat==null)return 3;if(res.lat>5500)return 2;if(res.lat<=2500&&st.r>=4)return 4;return 3}
+function toGrade(res,mode,st){if(res.v==='fail')return 1;if(res.v==='near')return 2;if(mode!=='recall'||res.lat==null)return 3;if(res.lat>byLv([5500,4000,3000]))return 2;if(res.lat<=byLv([2500,2000,1500])&&st.r>=4)return 4;return 3}
 const modeOfRung=r=>r<=1?'shadow':r===2?'read':'recall';
 
 /* ---------- voice out ---------- */
@@ -450,9 +498,25 @@ const ttsText=t=>String(t).replace(/…|\.\.\./g,' something ').replace(/\s+/g,'
 function synthOK(){return typeof speechSynthesis!=='undefined'&&typeof SpeechSynthesisUtterance!=='undefined'}
 const audioOK=()=>(!!cap.tts&&!cap.ttsOff)||(!cap.ttsOff&&synthOK());
 let synthKeep=null;
-function synth(text,rate){return new Promise(res=>{if(!synthOK())return res();try{
-  const u=new SpeechSynthesisUtterance(text);u.lang='en-US';u.rate=clamp(rate*.95,.6,1.3);
-  const vs=speechSynthesis.getVoices().filter(v=>/^en[-_]/i.test(v.lang));const pick=vs.find(v=>/Google US English|Samantha|Ava|Aria|Jenny/i.test(v.name))||vs.find(v=>/en[-_]US/i.test(v.lang))||vs[0];if(pick)u.voice=pick;
+/* The phone's own voices: drop the toy voices, tell women from men by name, prefer the better-sounding ones. */
+const VF=/samantha|\bava\b|allison|susan|victoria|karen|moira|tessa|fiona|\bkate\b|serena|\bzoe\b|nicky|joelle|noelle|catherine|martha|stephanie|isha|sangeeta|veena|aria|jenny|zira|hazel|libby|sonia|michelle|emma|female|google us english/i;
+const VM=/daniel|\balex\b|\btom\b|aaron|arthur|gordon|oliver|\bevan\b|nathan|rishi|\blee\b|\bguy\b|davis|david|\bmark\b|george|\bryan\b|james|thomas|william|christopher|\beric\b|andrew|brian|\bmale/i;
+const VBAD=/eddy|\bflo\b|\breed\b|rocko|sandy|shelley|grandma|grandpa|albert|bad news|bahh|bells|boing|bubbles|cellos|jester|organ|superstar|trinoids|whisper|wobble|zarvox|good news|\bfred\b|ralph|kathy|junior|princess/i;
+function voiceList(){if(!synthOK())return[];let all=[];try{all=speechSynthesis.getVoices()||[]}catch(e){}
+  return all.filter(v=>/^en[-_]/i.test(v.lang)&&!VBAD.test(v.name)).map(v=>({v,name:v.name,g:VF.test(v.name)?'f':VM.test(v.name)?'m':'',acc:(v.lang.replace('_','-').split('-')[1]||'US').toUpperCase(),
+    q:/premium/i.test(v.name)?50:/enhanced|erweitert/i.test(v.name)?40:/natural|neural|online/i.test(v.name)?35:/google|siri/i.test(v.name)?30:0}))
+    // effect voices carry translated names on some systems; keep only voices that are a known person or a plain system voice
+    .filter(x=>x.g||x.q||/english|englisch|microsoft|voice|stimme|en[-_]/i.test(x.name)).sort((a,b)=>b.q-a.q)}
+function pickVoice(w){const vs=voiceList();if(!vs.length)return null;
+  if(w.name){const x=vs.find(v=>v.name===w.name);if(x)return{v:x.v,pitch:1}}
+  let best=null,bs=-1;for(const x of vs){const sc=(w.g?(x.g===w.g?100:x.g?0:40):40)+x.q+(x.acc===(w.acc||'US')?12:0)+(x.acc==='US'||x.acc==='GB'?5:0);if(sc>bs){bs=sc;best=x}}
+  // no voice of the wanted kind on this device: shift the pitch a little so the speakers still differ
+  return{v:best.v,pitch:!w.g||best.g===w.g?1:w.g==='m'?.82:1.08}}
+function modelWho(text){const mv=S.set.mv||'alt';if(mv.startsWith('n:'))return{name:mv.slice(2)};if(mv==='f'||mv==='m')return{g:mv,acc:'US'};
+  let h=0;for(const ch of String(text))h=(h*31+ch.charCodeAt(0))>>>0;return{g:h%2?'f':'m',acc:'US'}}
+function synth(text,rate,who){return new Promise(res=>{if(!synthOK())return res();try{
+  const u=new SpeechSynthesisUtterance(text);who=who||modelWho(text);u.rate=clamp(rate*.95,.6,1.3);
+  const pk=pickVoice(who);if(pk){u.voice=pk.v;u.lang=pk.v.lang;u.pitch=pk.pitch}else u.lang='en-'+(who.acc||'US');
   synthKeep=u;const done=()=>{clearTimeout(w);res()};const w=setTimeout(done,text.split(' ').length*600/rate+2500);u.onend=done;u.onerror=done;speechSynthesis.speak(u)}catch(e){res()}})}
 async function say(text,o={}){if(!text||cap.ttsOff)return;const my=++speakTok,rate=clamp((o.rate||1)*(S.set.rate||1),.7,1.5),t=ttsText(text);
   if(cap.tts){for(let k=0;k<2;k++){try{await cap.tts.speak(t,{language:'en',rate,voice:o.voice||S.set.voice});return}catch(e){const c=e&&e.code;
@@ -460,12 +524,12 @@ async function say(text,o={}){if(!text||cap.ttsOff)return;const my=++speakTok,ra
       if(c==='not_granted'){cap.ttsOff=true;return}
       if(c==='stopped'||c==='no_gesture'||c==='busy'||c==='invalid_argument')return;break}}
     if(my!==speakTok)return}
-  await synth(t,rate)}
+  await synth(t,rate,o.who)}
 async function sayLines(texts,rate,onLine){const my=++speakTok,r=clamp(rate*(S.set.rate||1),.7,1.5);if(cap.ttsOff)return;
   if(cap.tts){let off=null;try{if(onLine&&cap.tts.onLine)off=cap.tts.onLine(e=>{if(my===speakTok)onLine(e.line)});
       await cap.tts.speak(texts.map((t,i)=>({text:ttsText(t),id:'l'+i})),{language:'en',rate:r,voice:S.set.voice});if(off)off();return}
     catch(e){if(off)off();const c=e&&e.code;if(c==='not_granted'){cap.ttsOff=true;return}if(c==='stopped'||c==='no_gesture'||c==='busy')return}}
-  for(let i=0;i<texts.length;i++){if(my!==speakTok)return;if(onLine)onLine(i);await synth(ttsText(texts[i]),r)}}
+  const who=modelWho(texts.join(' '));for(let i=0;i<texts.length;i++){if(my!==speakTok)return;if(onLine)onLine(i);await synth(ttsText(texts[i]),r,who)}}
 function stopSpeak(){speakTok++;try{if(cap.tts&&cap.tts.active&&cap.tts.active())cap.tts.stop().catch(()=>{})}catch(e){}try{if(synthOK())speechSynthesis.cancel()}catch(e){}}
 
 /* ---------- voice in ---------- */
@@ -484,20 +548,39 @@ function listen(o={}){stopSpeak();if(mic.sess)mic.sess._finish('replaced');
       if(s.target&&!s.tm.hit&&score(s.target.tg,s.text()).s>=s.target.at)s.tm.hit=setTimeout(()=>s.stop('matched'),450)}};
   s._partial=t=>{if(s.done)return;if(o.cont&&now()<s.mute)return;s.part=t;if(t)touch();if(s.onText)s.onText(s.text())};
   s._final=t=>{if(s.done)return;s.finals+=t;s.part='';if(o.cont&&now()<s.mute)s.base=s.finals.length;if(t.trim())touch();if(s.onText)s.onText(s.text())};
-  const goLive=()=>{if(s.t0||s.done)return;s.t0=now();cap.micFails=0;if(!o.cont){s.tm.ns=setTimeout(()=>s.stop('nospeech'),o.noSpeechMs||7000);s.tm.max=setTimeout(()=>s.stop('max'),o.maxMs||15000)}if(s.onLive)s.onLive()};
+  const goLive=()=>{if(s.t0||s.done)return;s.t0=now();if(!o.cont){s.tm.ns=setTimeout(()=>s.stop('nospeech'),o.noSpeechMs||7000);s.tm.max=setTimeout(()=>s.stop('max'),o.maxMs||15000)}if(s.onLive)s.onLive()};
   s._state=e=>{if(e.state==='listening')goLive();else if(e.state==='idle'&&!s.done&&!s.stopping&&s.t0)s._finish(e.reason||'ended')};
   s._finish=reason=>{if(s.done)return;s.done=true;clear();if(mic.sess===s)mic.sess=null;
     s._res({text:s.text(),lat:s.first&&s.t0?Math.max(0,s.first-s.t0):null,dur:s.first?s.last-s.first:0,reason})};
-  s.stop=async reason=>{if(s.done||s.stopping)return;s.stopping=true;clear();try{await withTimeout(cap.dict.stop(),4000)}catch(e){}s._finish(reason||'stopped')};
+  s.stop=async reason=>{if(s.done||s.stopping)return;s.stopping=true;clear();
+    if(reason==='manual'||reason==='giveup'){heard('Einen Moment …');const bx=$('#acts');if(bx)bx.querySelectorAll('button').forEach(b=>{b.disabled=true})}
+    try{await withTimeout(cap.dict.stop(),2500)}catch(e){}s._finish(reason||'stopped')};
   mic.sess=s;
   try{if(cap.dict.hint)cap.dict.hint({restart:!!o.cont||(o.silenceMs||1500)>1600})}catch(e){}
   try{cap.dict.start({language:'en'}).then(goLive,err=>s._finish('err:'+((err&&err.code)||'upstream_error')))}catch(e){s._finish('err:upstream_error')}
   return s}
-function micErr(reason){const c=reason.slice(4);
-  if(c==='upstream_error'&&(cap.micFails=(cap.micFails||0)+1)>=2){cap.dictOff=true;toast('Die Spracherkennung startet in diesem Browser nicht – du bewertest dich ab jetzt selbst.',6000);return}
-  if(c==='not_granted'||c==='unavailable'){cap.dictOff=true;toast(c==='not_granted'?(WEB?'Mikrofon nicht erlaubt. Erlaube es in den Browser-Einstellungen für diese Seite – bis dahin bewertest du dich selbst.':'Mikrofon nicht erlaubt – du bewertest dich ab jetzt selbst.'):'Spracherkennung hier nicht verfügbar – du bewertest dich ab jetzt selbst.',6000)}
-  else if(c==='rate_limited')toast('Mikrofon kurz ausgelastet – diese Karte bewertest du selbst.');
-  else if(c!=='dismissed'&&c!=='stopped')toast('Mikrofon hat nicht gestartet – diese Karte bewertest du selbst.')}
+/* Why the microphone gave nothing, in words the learner can act on. */
+function micWhy(c){const g=cap.dict&&cap.dict.diag?cap.dict.diag():null,e=(g&&g.err)||'',w=WEB?window.claude.web:null,ios=!!(w&&w.ios);
+  if(e==='network')return'Der Erkennungsdienst dieses Browsers antwortet nicht. Das passiert ohne Internet und in Browsern ohne eigenen Dienst, zum Beispiel Brave, Samsung Internet oder dem Browser innerhalb einer anderen App. Öffne Mundwerk in '+(ios?'Safari':'Chrome')+'.';
+  if(e==='audio-capture')return'Der Browser findet kein Mikrofon, oder eine andere App belegt es gerade.';
+  if(ios&&(e==='service-not-allowed'||e==='not-allowed'||c==='not_granted'))return w.standalone()?'In der App vom Home-Bildschirm lässt das iPhone keine Spracherkennung zu. Öffne Mundwerk direkt in Safari.':'Das iPhone lässt die Spracherkennung hier nicht zu. Schalte unter Einstellungen › Allgemein › Tastatur die Diktierfunktion ein und öffne Mundwerk in Safari, nicht in einem anderen Browser.';
+  if(e==='service-not-allowed')return'Dieser Browser hat keinen Dienst für Spracherkennung. Öffne Mundwerk in Chrome.';
+  if(e==='not-allowed'||c==='not_granted')return WEB?'Das Mikrofon ist für diese Seite gesperrt. Tippe neben der Adresse auf das Schloss-Symbol, erlaube das Mikrofon und lade die Seite neu.':'Das Mikrofon ist für diese Ansicht nicht erlaubt.';
+  if(e==='language-not-supported'||c==='unavailable')return'Die Spracherkennung gibt es in diesem Browser nicht für Englisch.';
+  if(c==='upstream_error')return'Die Spracherkennung dieses Browsers bricht sofort wieder ab'+(e?' (Meldung: '+e+')':'')+'.'+(WEB?' Öffne Mundwerk in '+(ios?'Safari':'Chrome')+'.':'');
+  if(g&&g.sound)return'Es kam Ton an, aber kein Text zurück. Sprich lauter und etwas langsamer.';
+  return'Das Mikrofon lief, aber es kam nichts an. Sprich direkt nach dem Antippen und prüfe, ob ein Headset verbunden ist oder eine andere App das Mikrofon belegt.'}
+const MICBAD=['not_granted','unavailable','upstream_error','rate_limited'];
+/* A microphone session that ended in a fault instead of words: before it went live ("err:…") or after. */
+function micBad(r,any){if(r.reason.startsWith('err:'))return r.reason.slice(4);return(any||!r.text)&&MICBAD.includes(r.reason)?r.reason:null}
+function micOff(c){cap.dictOff=true;cap.micWhy=micWhy(c);toast(cap.micWhy+' Bis dahin bewertest du dich selbst.',11000)}
+/* Three silent cards in a row: stop sending the learner back to a microphone that does not hear them. */
+function noteSilent(c){cap.silent=(cap.silent||0)+1;if(cap.silent<3)return false;micOff(c);return true}
+const micHeard=()=>{cap.silent=0;cap.micFails=0};
+function micErr(reason){const c=reason.slice(4);if(c==='dismissed'||c==='stopped')return;
+  if(c==='rate_limited'){toast('Mikrofon kurz ausgelastet – diese Karte bewertest du selbst.');return}
+  if(c==='not_granted'||c==='unavailable'||(cap.micFails=(cap.micFails||0)+1)>=2){micOff(c);return}
+  toast('Das Mikrofon hat nicht funktioniert – diese Karte bewertest du selbst.')}
 
 /* ---------- ask Claude ---------- */
 const sampleOK=()=>!!cap.sample&&!cap.sampleOff;
@@ -509,17 +592,17 @@ async function ask(input,opts,json){const ac=new AbortController();if(ses)ses.ac
 const cleanLine=t=>String(t||'').replace(/^[\s"'“”„]+|[\s"'“”„]+$/g,'').replace(/\s+/g,' ').slice(0,320);
 function knownWords(){const set=new Set();for(const id of Object.keys(S.items))if(id[0]==='w'){const w=D.words[+id.slice(1)];if(w)set.add(w.w.split(' / ')[0].replace(/\s*\(.*?\)/,''))}
   return set.size?[...set].join(', '):'hello, yes, no, please, thanks, I, you'}
-function rpRules(sc,day){const early=day<=20;return `You are the conversation partner in a spoken-English practice app. Stay in role the whole time.
+function rpRules(sc,day,who){const lv=LV(),early=day<=20&&lv===1;return `You are the conversation partner in a spoken-English practice app. Stay in role the whole time.
 
-SCENE: ${sc.title}. ${sc.setting}
+SCENE: ${sc.title}. ${sc.setting}${who?'\nYOU ARE: a '+(who.g==='m'?'man':'woman')+' in this scene.':''}
 THE LEARNER'S GOAL: ${sc.goal}
-THE LEARNER: an adult native German speaker, beginner (CEFR ${early?'A1':'A2'}), on day ${day} of daily practice${S.name?', first name '+S.name:''}. He speaks his turns out loud; you receive automatic speech-recognition text, so expect odd spellings and missing punctuation, and read it generously.
+THE LEARNER: an adult native German speaker, ${lv===3?'lower intermediate (CEFR A2 to B1), who asked for a hard session':'beginner (CEFR '+(early?'A1':'A2')+')'}, on day ${day} of daily practice${S.name?', first name '+S.name:''}. He speaks his turns out loud; you receive automatic speech-recognition text, so expect odd spellings and missing punctuation, and read it generously.
 
 RULES
 - Output ONLY the words you say. No stage directions, no quotation marks, no emojis, no translations, no notes.
-- ${early?'One short sentence, or two very short ones: at most 12 words in total.':'One or two short sentences: at most 18 words in total.'}
-- Use only very common everyday words. Words he has practised so far: ${knownWords()}. Prefer these; anything else must be obvious from the situation.
-- Ask at most one simple question per turn, and usually do ask one, so that he always has something to answer.
+- ${lv===3?'Two or three natural sentences: at most 30 words in total. Talk the way you would to any other customer or acquaintance, at a normal pace.':early?'One short sentence, or two very short ones: at most 12 words in total.':'One or two short sentences: at most 18 words in total.'}
+- ${lv===3?'Use normal everyday vocabulary. Do not simplify more than a patient native speaker would.':'Use only very common everyday words. Words he has practised so far: '+knownWords()+'. Prefer these; anything else must be obvious from the situation.'}
+- ${lv===3?'Ask one question per turn, and now and then one that needs more than a yes or no, so that he has to build a whole sentence.':lv===2?'Ask one simple question per turn, and sometimes one that needs a whole sentence as an answer.':'Ask at most one simple question per turn, and usually do ask one, so that he always has something to answer.'}
 - Never correct his English and never comment on his mistakes or his level. Never speak German.
 - If his turn is unclear, empty or in German, say in simple words that you did not understand and ask again more simply.
 - If he asks you to repeat or to slow down, say the same idea again in fewer, simpler words.
@@ -538,7 +621,7 @@ function fixPrompt(sc,turns,day){let n=0;return `You are an English coach for on
 Choose AT MOST 3 fixes, the ones a listener would notice most. Priority order:
 1. wrong word or German false friend (become for bekommen, make/do, "I have hunger"), a missing "do" in questions or negatives ("What means that?"), German word order;
 2. since/for, simple past versus present perfect, a missing -ing form.
-${day<60?'Do NOT flag a missing third-person -s or small article slips yet.\n':''}If he made fewer real errors, return fewer. If he made none, return exactly one upgrade: a more natural way to say something he said.
+${day<60&&LV()<3?'Do NOT flag a missing third-person -s or small article slips yet.\n':''}If he made fewer real errors, return fewer. If he made none, return exactly one upgrade: a more natural way to say something he said.
 Every "better" must be one full sentence of at most 10 simple words that he can say aloud.
 
 THE ROLE-PLAY
@@ -591,8 +674,8 @@ function abortSession(){if(!ses)return;ses.aborted=true;stopSpeak();if(mic.sess)
 function addSpeak(ms,text){ses.st.sp+=Math.max(ms||0,tok(text||'').length*280)/1000+(ms||text?.4:0);ses.st.micN++}
 function shell(){view.innerHTML='<section class="stage"><div class="stage-top"><span class="eyebrow" id="eb"></span><span class="ladder" id="lad"></span></div><div class="stage-body" id="body"></div><div class="heard" id="heard" aria-live="polite"></div></section><div class="actions" id="acts"></div><p class="hint" id="hint"></p>'}
 
-async function startSession(mode){
-  const td=dayNum(),extra=S.lastDone===td,day=extra?Math.max(1,S.cur-1):S.cur;
+async function startSession(mode,ahead){
+  const td=dayNum(),extra=S.lastDone===td&&!ahead,day=extra?Math.max(1,S.cur-1):S.cur;
   ses={mode,extra,day,plan:plan(day),clock:mkClock(),blk:0,ends:[],aborted:false,ac:null,st:{sp:0,micN:0,selfN:0,nw:0,rv:0,ok:0,first:0,lats:[],pc:null,turns:[],as:0,sp5:[],sc:0,fixes:[],praise:''}};
   let acc=0;BUD[mode].forEach(m=>{acc+=m*60000;ses.ends.push(acc)});ses.total=acc;
   shell();tapeInit();ses.iv=setInterval(tapeTick,1000);window.scrollTo(0,0);wakeOn();
@@ -603,8 +686,8 @@ async function startSession(mode){
 function endSession(done){if(!ses)return;wakeOff();stopSpeak();if(mic.sess)mic.sess.stop('abort');clearInterval(ses.iv);ctl.map=null;ctl.rej=null;tape.hidden=true;
   const st=ses.st,el=ses.clock.el(),td=dayNum();
   if(done||el>300000){S.log.push({d:td,c:ses.day,m:done?ses.mode:0,el:Math.round(el/1000),sp:Math.round(st.sp),nw:st.nw,rv:st.rv,ok:st.first?Math.round(100*st.ok/st.first):null,lat:median(st.lats),pc:st.pc,
-      tn:st.turns.filter(t=>t.w==='u').length,as:st.as,sc:st.sc,s5:st.sp5.length,mic:st.micN>st.selfN?1:0});if(S.log.length>500)S.log.splice(0,S.log.length-500)}
-  if(done&&S.lastDone!==td){S.lastDone=td;S.cur++}
+      tn:st.turns.filter(t=>t.w==='u').length,as:st.as,sc:st.sc,s5:st.sp5.length,mic:st.micN>st.selfN?1:0,lv:LV()});if(S.log.length>500)S.log.splice(0,S.log.length-500)}
+  if(done&&!ses.extra){S.lastDone=td;S.cur++}
   ses=null;save();renderHome();window.scrollTo(0,0)}
 
 /* ---------- one spoken item ---------- */
@@ -612,10 +695,11 @@ const modeLabel={shadow:'Nachsprechen',read:'Vorlesen',recall:'Abrufen'};
 function cueHtml(it,mode,o={}){const top=o.top||'';
   if(mode==='recall'){if(!o.visible)return top+`<p class="sub">${o.idle?'Der deutsche Satz erscheint, sobald das Mikro läuft. Dann sofort auf Englisch sagen.':'Mikro startet …'}</p>`;
     return top+`<p class="sub">Sag es auf Englisch:</p><div class="cue de">${esc(it.de)}</div>`}
+  if(o.blind)return top+'<p class="sub">Nur hören. Sprich nach, was du gehört hast.</p><div class="cue" aria-hidden="true">· · ·</div>';
   const g=it.gloss&&o.isNew?`<p class="gloss"><b>${esc(it.gloss[0])}</b> = ${esc(it.gloss[1])}</p>`:'';
   const u=it.use&&(o.isNew||it.kind==='r')?`<p class="gloss">${esc(it.use)}</p>`:'';
   return top+`<div class="cue">${o.isNew?'<span class="tag">Neu</span>':''}${esc(it.en)}</div>${it.de?`<p class="sub">${esc(it.de)}</p>`:''}${g}${u}`}
-const listenOpts=mode=>mode==='recall'?{silenceMs:1500,noSpeechMs:8000,maxMs:16000}:{silenceMs:1400,noSpeechMs:7000,maxMs:16000};
+const listenOpts=mode=>mode==='recall'?{silenceMs:1500,noSpeechMs:byLv([8000,6000,4500]),maxMs:16000}:{silenceMs:1400,noSpeechMs:7000,maxMs:16000};
 async function attemptSelf(it,mode,o){ses.st.selfN++;eyebrowFor(it,mode,o);heard('');
   body(cueHtml(it,mode,{...o,visible:true}));const t0=now();if(mode==='shadow'&&!o.again)say(it.en,{rate:o.rate});
   hint(mode==='recall'?'Sag den Satz laut auf Englisch. Dann aufdecken und ehrlich bewerten.':'Sprich den Satz laut und deutlich. Dann bewerte dich selbst.');
@@ -628,19 +712,26 @@ async function attemptSelf(it,mode,o){ses.st.selfN++;eyebrowFor(it,mode,o);heard
 function eyebrowFor(it,mode,o){eyebrow((o.eb||'Bausteine')+' · '+(o.rung>=4&&mode==='recall'?'Auf Tempo':modeLabel[mode]),o.rung==null?null:o.rung)}
 async function attempt(it,mode,pre,o={}){
   if(!micOK()){if(pre)pre.stop('abort');return attemptSelf(it,mode,o)}
-  const th=TH[mode],tg=targetsOf(it);let sess=pre,tries=0;eyebrowFor(it,mode,o);
+  const th=thOf(mode),tg=targetsOf(it);let sess=pre,tries=0;eyebrowFor(it,mode,o);
+  const co={...o,blind:LV()>=3&&mode==='shadow'&&!o.isNew&&!o.practice&&audioOK()};
   for(;;){
-    if(!sess){heard('');body(cueHtml(it,mode,{...o,visible:mode!=='recall',idle:true}));if(mode==='shadow'&&!o.again&&!tries)say(it.en,{rate:o.rate});
-      for(;;){const a=await act({speak:{label:mode==='recall'?'Bereit – Mikro an':'Sprechen',key:' ',cls:'pri mic',run:()=>listen(listenOpts(mode))},audio:mode==='recall'?null:{label:'Anhören',key:'a'}});
-        if(a.name==='audio'){say(it.en,{rate:o.rate});continue}sess=a.val;break}}
-    const s=sess;const live=()=>{if(mode==='recall')body(cueHtml(it,mode,{...o,visible:true}));heard('<span class="livedot"></span>Sprich jetzt')};
-    if(mode==='recall')body(cueHtml(it,mode,{...o,visible:false}));else body(cueHtml(it,mode,{...o,visible:true}));
+    if(!sess){heard(tries?'Nichts gehört.':'');body(cueHtml(it,mode,{...co,visible:mode!=='recall',idle:true}));if(mode==='shadow'&&!o.again&&!tries)say(it.en,{rate:o.rate});
+      for(;;){const a=await act({speak:{label:tries?'Nochmal sprechen':mode==='recall'?'Bereit – Mikro an':'Sprechen',key:' ',cls:'pri mic',run:()=>listen(listenOpts(mode))},
+          self:tries?{label:'Ohne Mikro weiter',key:'w'}:null,audio:mode==='recall'?null:{label:'Anhören',key:'a'}});
+        if(a.name==='audio'){say(it.en,{rate:o.rate});continue}
+        if(a.name==='self'){hint('');return attemptSelf(it,mode,{...o,again:true})}
+        sess=a.val;break}}
+    const s=sess;const live=()=>{if(mode==='recall')body(cueHtml(it,mode,{...co,visible:true}));heard('<span class="livedot"></span>Sprich jetzt')};
+    if(mode==='recall')body(cueHtml(it,mode,{...co,visible:false}));else body(cueHtml(it,mode,{...co,visible:true}));
     s.target={tg,at:th.ok};s.onLive=live;if(s.t0)live();else heard('Mikro startet …');
     s.onText=t=>heard('<span class="livedot"></span><b>'+esc(t)+'</b>');
     setActions({done:{label:'Fertig',key:' ',cls:'pri',run:()=>s.stop('manual')},skip:mode==='recall'?{label:'Weiß ich nicht',key:'n',run:()=>s.stop('giveup')}:undefined});
     const r=await s.promise;setActions(null);chk();
-    if(r.reason.startsWith('err:')){micErr(r.reason);return attemptSelf(it,mode,o)}
-    if(!r.text&&r.reason!=='giveup'&&(mode!=='recall'||r.reason==='hidden'||r.reason==='viewer_stopped'||r.reason==='ended')){sess=null;if(++tries>=2){toast('Ich höre nichts – diese Karte bewertest du selbst.');return attemptSelf(it,mode,o)}hint('Nichts gehört. Noch einmal, etwas näher ans Mikro.');continue}
+    const bad=micBad(r);if(bad){micErr('err:'+bad);return attemptSelf(it,mode,{...o,again:true})}
+    if(r.text)micHeard();
+    else if(r.reason!=='giveup'){
+      if(noteSilent(r.reason))return attemptSelf(it,mode,{...o,again:true});
+      if(mode!=='recall'||r.reason==='hidden'||r.reason==='viewer_stopped'||r.reason==='ended'){sess=null;if(++tries>=2){hint('');toast('Ich höre nichts – diese Karte bewertest du selbst.');return attemptSelf(it,mode,{...o,again:true})}hint(micWhy(r.reason));continue}}
     hint('');const sc=score(tg,r.text);addSpeak(r.dur,r.text);
     return{v:sc.s>=th.ok?'ok':sc.s>=th.near?'near':'fail',s:sc.s,words:sc.words,miss:sc.miss,lat:r.lat,heard:r.text}}}
 function verdictHtml(it,mode,res,o){const lab={ok:'Verstanden',near:'Fast',fail:res.heard||res.self?'Nicht verstanden':'Nichts gehört'}[res.v];
@@ -674,7 +765,8 @@ async function blockPron(){enter(0);const P=D.pron.find(p=>p.id===ses.plan.pron)
     s.onText=t=>{const ts=new Set(tok(t));P.words.forEach((w,i)=>{if(tok(w).every(x=>ts.has(x)))hit.add(i)});body(head+wh({hit}));heard('<span class="livedot"></span><b>'+esc(t)+'</b>');if(hit.size===P.words.length)s.stop('matched')};
     setActions({done:{label:'Fertig',key:' ',cls:'pri',run:()=>s.stop('manual')}});
     const r=await s.promise;setActions(null);chk();
-    if(r.reason.startsWith('err:')){micErr(r.reason);continue}
+    {const bad=micBad(r);if(bad){micErr('err:'+bad);heard('');continue}}
+    if(r.text)micHeard();else if(noteSilent(r.reason)){heard('');continue}
     addSpeak(r.dur,r.text);heard(`Die Erkennung hat <b>${hit.size} von ${P.words.length}</b> Wörtern verstanden.`);
     hint('Nicht erkannt heißt nicht automatisch falsch. Die Erkennung ist nachsichtig mit Akzent – hör dir das Vorbild genau an.');
     const b=await act({next:{label:'Weiter zu den Sätzen',key:' ',cls:'pri'},again:{label:'Nochmal',key:'a'}});if(b.name==='again'){heard('');continue}break}
@@ -686,7 +778,7 @@ async function blockPron(){enter(0);const P=D.pron.find(p=>p.id===ses.plan.pron)
 async function blockSrs(){enter(1);const td=dayNum(),due=dueList(td).slice(0,60);
   const newIds=ses.extra?[]:nextNew(newQuota(ses.plan,due.length,ses.mode,td));
   const q=[];let ni=0;due.forEach((id,i)=>{q.push({id,t:'rev'});if((i+1)%3===0&&ni<newIds.length)q.push({id:newIds[ni++],t:'new'})});while(ni<newIds.length)q.push({id:newIds[ni++],t:'new'});
-  let extraNew=(!ses.extra&&due.length<5&&lastGap(td)<7)?4:0,pre=null;
+  let extraNew=(!ses.extra&&due.length<5&&lastGap(td)<7)?byLv([4,6,8]):0,pre=null;
   const modeFor=e=>{const st=S.items[e.id];return modeOfRung(st?st.r:0)};
   const peek=()=>{if(timeUp())return null;const e=q[0];if(!e)return null;const it=item(e.id);return it?{it,mode:modeFor(e)}:null};
   if(ses.extra&&!q.length)Object.keys(S.items).filter(id=>item(id)).sort((a,b)=>S.items[a].r-S.items[b].r||S.items[b].f-S.items[a].f).slice(0,24).forEach(id=>q.push({id,t:'again'}));
@@ -698,8 +790,8 @@ async function blockSrs(){enter(1);const td=dayNum(),due=dueList(td).slice(0,60)
     let st=S.items[e.id];const isNew=e.t==='new'&&!st;if(!st)st=S.items[e.id]={r:0,d:td,i:0,e:2.5,l:0,n:0,f:td};
     const mode=modeFor(e);
     const out=await runItem(it,mode,pre,{peek,isNew,rung:st.r,eb:e.t==='again'?(ses.extra?'Bausteine · Zusatzrunde':'Bausteine · gleich nochmal'):'Bausteine'});pre=out.pre;const res=out.res;
-    if(e.t==='new'){st.r=1;st.i=1;st.d=td+1;st.n=1;ses.st.nw++;q.splice(Math.min(q.length,3),0,{id:e.id,t:'second'})}
-    else if(e.t==='second'){if(res.v==='ok')st.r=2}
+    if(e.t==='new'){st.r=LV()>=3?3:1;st.i=1;st.d=td+1;st.n=1;ses.st.nw++;q.splice(Math.min(q.length,3),0,{id:e.id,t:'second'})}
+    else if(e.t==='second'){if(res.v==='ok')st.r=LV()>=2?3:2;else if(st.r>2)st.r=2}
     else if(e.t==='rev'){const g=toGrade(res,mode,st);gradeItem(st,g,td);ses.st.rv++;ses.st.first++;if(g>=3)ses.st.ok++;
       if(mode==='recall'&&res.lat!=null&&!res.self&&res.v!=='fail'){ses.st.lats.push(res.lat);st.t=Math.round(res.lat)}
       if(g===1)q.splice(Math.min(q.length,4),0,{id:e.id,t:'again'})}
@@ -711,7 +803,7 @@ async function blockPat(){enter(2);const P=D.patterns.find(p=>p.id===ses.plan.pa
   const rev=Object.keys(S.pat).map(Number).filter(id=>id!==P.id).sort((a,b)=>(S.pat[a].cpm||0)-(S.pat[b].cpm||0)).slice(0,2).map(id=>D.patterns.find(p=>p.id===id)).filter(Boolean);
   eyebrow('Satzmuster');const exs=P.ex.map(e=>[nm(e[0]),nm(e[1])]);
   body(`<div class="cue">${esc(P.tpl)}</div><p class="sub">${esc(P.de)}</p><p class="tip"><b>Was du dabei trainierst:</b> ${esc(P.trains)}</p><ul class="exlist">${exs.map(e=>`<li><b>${esc(e[0])}</b><span>${esc(e[1])}</span></li>`).join('')}</ul>`);
-  hint('Hör dir die vier Sätze an und sprich leise mit. Danach kommt der deutsche Satz, du sagst sofort den englischen. Ziel: 10 richtige pro Minute.');
+  hint('Hör dir die vier Sätze an und sprich leise mit. Danach kommt der deutsche Satz, du sagst sofort den englischen. Ziel: '+byLv([10,12,15])+' richtige pro Minute.');
   sayLines(exs.map(e=>e[0]),1);
   let cont=null;const useMic=micOK();
   const a0=await act({go:{label:useMic?'Los – Mikro an':'Los',key:' ',cls:'pri'+(useMic?' mic':''),run:()=>useMic?listen({cont:true}):null}});cont=a0.val;
@@ -726,34 +818,38 @@ async function blockPat(){enter(2);const P=D.patterns.find(p=>p.id===ses.plan.pa
       show(c);heard('<span class="livedot"></span>Sprich jetzt');setActions({skip:{label:'Weiß ich nicht',key:'n',run:()=>{c.give=true}}});cont.mark();
       const st=now();let first=0,last='',chg=now();let out='slow';
       for(;;){await sleep(110);if(ses.aborted)break;if(cont.done){out='dead';break}const t=cont.since();if(t!==last){last=t;chg=now();if(t&&!first)first=now();heard('<span class="livedot"></span><b>'+esc(t)+'</b>')}
-        if(t&&score([c.en],t).s>=.9){out='ok';break}if(c.give){out='miss';break}if(first&&now()-chg>2300){out='miss';break}if(now()-st>9000){out='slow';break}}
+        if(t&&score([c.en],t).s>=.9){out='ok';break}if(c.give){out='miss';break}if(first&&now()-chg>2300){out='miss';break}if(now()-st>byLv([9000,7000,5500])){out='slow';break}}
       setActions(null);chk();
-      if(out==='dead'){cues.unshift(c);n--;cont=null;continue}
+      if(out==='dead'){const bad=micBad(await cont.promise,true);if(bad)micErr('err:'+bad);cues.unshift(c);n--;cont=null;continue}
+      if(last)micHeard();else if(out==='slow'&&noteSilent('')){await cont.stop('done');cont=null}
       ok=out==='ok';if(last)addSpeak(0,last);
       show(c,`<span class="verdict ${ok?'ok':'fail'}">${ok?'Verstanden':out==='slow'&&!last?'Zu langsam':'Nicht verstanden'}</span><p class="sub en">${esc(c.en)}</p>`);heard(last&&!ok?'Gehört: <b>'+esc(last)+'</b>':'');
       await sleep(ok?850:2100);chk()}
-    else if(useMic&&micOK()&&!cont){show(c);heard('');hint('Das Mikro ist aus.');const a=await act({on:{label:'Mikro wieder an',key:' ',cls:'pri mic',run:()=>listen({cont:true})}});cont=a.val;hint('');cues.unshift(c);n--;await sleep(350);if(cont.done){const r=await cont.promise;if(r.reason.startsWith('err:'))micErr(r.reason);cont=null}continue}
+    else if(useMic&&micOK()&&!cont){show(c);heard('');hint('Das Mikro ist aus.');const a=await act({on:{label:'Mikro wieder an',key:' ',cls:'pri mic',run:()=>listen({cont:true})}});cont=a.val;hint('');cues.unshift(c);n--;await sleep(350);if(cont.done){const bad=micBad(await cont.promise,true);if(bad)micErr('err:'+bad);cont=null}continue}
     else{show(c);heard('');ses.st.selfN++;await act({reveal:{label:'Gesagt – aufdecken',key:' ',cls:'pri'}});show(c,`<p class="sub en">${esc(c.en)}</p>`);
       const a=await act({ok:{label:'Richtig',key:'1',cls:'good'},fail:{label:'Falsch',key:'3',cls:'badb'}});ok=a.name==='ok';ses.st.sp+=tok(c.en).length*.4}
     if(ok)good++;else if(++c.tries<2)cues.push(c)}
   if(cont&&!cont.done)await cont.stop('done');
   const cpm=n?+(good/Math.max(.2,(now()-t0)/60000)).toFixed(1):0;ses.st.pc=cpm;const prev=S.pat[P.id]||{};S.pat[P.id]={cpm,best:Math.max(prev.best||0,cpm),d:dayNum(),n:(prev.n||0)+1};
   rev.forEach(p=>{if(S.pat[p.id])S.pat[p.id].d=dayNum()});save();
-  heard('');body(`<div class="cue">${esc(P.tpl)}</div>${meter()}<p class="sub">${cpm>=10?'Ziel erreicht: dieses Muster läuft automatisch.':'Ziel sind 10 richtige pro Minute. Das Muster kommt wieder, bis es sitzt.'}</p>`);
+  heard('');body(`<div class="cue">${esc(P.tpl)}</div>${meter()}<p class="sub">${cpm>=byLv([10,12,15])?'Ziel erreicht: dieses Muster läuft automatisch.':'Ziel sind '+byLv([10,12,15])+' richtige pro Minute. Das Muster kommt wieder, bis es sitzt.'}</p>`);
   await act({next:{label:'Weiter zum Gespräch',key:' ',cls:'pri'}})}
 
 /* ---------- block 4: conversation ---------- */
 function cheat(sc){const map=new Map();D.chunks.forEach(c=>map.set(tok(c.en).join(' '),c.de));
-  const li=sc.targets.map(t=>{const de=map.get(tok(t).join(' '));return `<li><b>${esc(nm(t))}</b>${de?`<span>${esc(de)}</span>`:''}</li>`}).join('');
-  return `<details class="sheet" ${ses.day<=20?'open':''}><summary>Spickzettel</summary><ul>${li}</ul></details>`}
-async function blockTalk(){enter(3);const sc=D.scenarios.find(s=>s.id===ses.plan.sc)||D.scenarios[0],de=SCDE[sc.id]||[sc.title,sc.goal];ses.st.sc=sc.id;
-  eyebrow('Gespräch');const sheet=cheat(sc),turns=ses.st.turns;
-  body(`<h2 class="cue" style="font-size:1.55rem">${esc(de[0])}</h2><p class="sub">${esc(de[1])}</p><p class="gloss">Auf Englisch: ${esc(sc.title)}. ${esc(sc.setting)}</p>${sheet}`);
+  const li=sc.targets.map((t,i)=>{const de=map.get(tok(t).join(' '))||(sc.tde&&sc.tde[i]);return `<li><b>${esc(nm(t))}</b>${de?`<span>${esc(de)}</span>`:''}</li>`}).join('');
+  return `<details class="sheet" ${ses.day<=20&&LV()===1?'open':''}><summary>Spickzettel</summary><ul>${li}</ul></details>`}
+async function blockTalk(){enter(3);let sc=D.scenarios.find(s=>s.id===ses.plan.sc)||D.scenarios[0],de,sheet,who;const turns=ses.st.turns;
+  const intro=()=>{de=SCDE[sc.id]||[sc.title,sc.goal];sheet=cheat(sc);who=persona(sc);ses.st.sc=sc.id;eyebrow('Gespräch · '+who.label);
+    body(`<h2 class="cue" style="font-size:1.55rem">${esc(de[0])}</h2><p class="sub">${esc(de[1])}</p><p class="gloss">Du sprichst mit: <b>${esc(who.label)}</b>, ${who.pace}. Auf Englisch: ${esc(sc.title)}. ${esc(sc.setting)}</p>${sheet}
+      <label class="field" style="max-width:26rem">Lieber eine andere Szene?<select id="scSel">${D.scenarios.map(x=>`<option value="${x.id}" ${x.id===sc.id?'selected':''}>${esc((SCDE[x.id]||[x.title])[0])}</option>`).join('')}</select></label>`);
+    const sel=$('#scSel');if(sel)sel.addEventListener('change',e=>{const n=D.scenarios.find(x=>x.id===+e.target.value);if(n){sc=n;intro()}})};
+  intro();
   const live=sampleOK();
   hint(live?'Du sprichst, Claude antwortet in der Rolle. Im Gespräch korrigiert dich niemand – die Auswertung kommt danach.':(WEB?'Ohne Claude-Schlüssel läuft das Gespräch nach Drehbuch: Du bekommst drei feste Sätze und antwortest laut darauf.':'Claude ist in dieser Ansicht nicht verfügbar. Du bekommst drei feste Sätze und antwortest laut darauf.'));
   await act({go:{label:'Gespräch starten',key:' ',cls:'pri'}});hint('');
   const chat=extra=>{body(`<div class="chat" id="chat">${turns.map(t=>t.w==='s'?`<div class="turn sys">${esc(t.t)}</div>`:t.w==='p'&&!t.show?'<div class="turn p hid">Nur gehört. „Text zeigen“ blendet den Satz ein.</div>':`<div class="turn ${t.w}">${esc(t.t)}</div>`).join('')}${extra||''}</div>${sheet}`);const c=$('#chat');if(c)c.scrollTop=c.scrollHeight};
-  const msgs=[{role:'user',content:rpRules(sc,ses.day)}];let closing=false,script=live?null:[...sc.partner];
+  const msgs=[{role:'user',content:rpRules(sc,ses.day,who)}];let closing=false,script=live?null:[...sc.partner];
   for(;;){let line;
     if(script){if(!script.length)break;line=script.shift()}
     else{chat('<div class="turn sys">Claude überlegt …</div>');heard('');
@@ -762,7 +858,7 @@ async function blockTalk(){enter(3);const sc=D.scenarios.find(s=>s.id===ses.plan
         if(!e||e.code==='cancelled')break;
         chat('<div class="turn sys">Claude ist gerade nicht erreichbar.</div>');const a=await act({retry:{label:'Nochmal versuchen',key:' ',cls:'pri'},end:{label:'Gespräch beenden',key:'e'}});if(a.name==='retry')continue;break}
       chk();if(!line)break;msgs.push({role:'assistant',content:line})}
-    const pt={w:'p',t:line,show:S.set.showText||!audioOK()};turns.push(pt);chat();say(line,{voice:S.set.pvoice});
+    const pt={w:'p',t:line,show:S.set.showText||!audioOK()};turns.push(pt);chat();say(line,{voice:S.set.pvoice,who,rate:who.rate});
     if(closing)break;
     let text='',assisted=false,ended=false;
     for(;;){const useMic=micOK();
@@ -771,16 +867,17 @@ async function blockTalk(){enter(3);const sc=D.scenarios.find(s=>s.id===ses.plan
         show:pt.show?null:{label:'Text zeigen',key:'t'},hear:audioOK()?{label:'Nochmal hören',key:'a'}:null,slow:audioOK()?{label:'Langsamer',key:'l'}:null,
         help:live&&sampleOK()&&!script?{label:'Hilfe',key:'h'}:null,end:{label:'Gespräch beenden',key:'e'}});
       if(a.name==='show'){pt.show=true;chat();continue}
-      if(a.name==='hear'){say(line,{voice:S.set.pvoice});continue}
-      if(a.name==='slow'){say(line,{voice:S.set.pvoice,rate:.75});continue}
+      if(a.name==='hear'){say(line,{voice:S.set.pvoice,who,rate:who.rate});continue}
+      if(a.name==='slow'){say(line,{voice:S.set.pvoice,who,rate:Math.min(.75,who.rate*.75)});continue}
       if(a.name==='end'){ended=true;break}
       if(a.name==='help'){heard('Claude sucht einen Satz für dich …');try{const j=await ask(helpPrompt(sc,turns.filter(t=>t.w!=='s')),{modelTier:'quick',cache:false},true);chk();const en=cleanLine(j&&j.en),d=cleanLine(j&&j.de);
           if(en){turns.push({w:'s',t:'Du könntest sagen: '+en+(d?'  ('+d+')':'')});assisted=true;chat();say(en)}}catch(e){chk();toast('Gerade kein Vorschlag möglich.')}heard('');continue}
       if(a.name==='typed'){text=a.val;ses.st.selfN++;ses.st.sp+=tok(text).length*.4;break}
       const s=a.val;heard('Mikro startet …');s.onLive=()=>heard('<span class="livedot"></span>Sprich jetzt');if(s.t0)s.onLive();s.onText=t=>heard('<span class="livedot"></span><b>'+esc(t)+'</b>');
       setActions({done:{label:'Fertig',key:' ',cls:'pri',run:()=>s.stop('manual')}});const r=await s.promise;setActions(null);chk();
-      if(r.reason.startsWith('err:')){micErr(r.reason);heard('');continue}
-      if(!r.text){heard('Nichts gehört. Noch einmal.');continue}
+      {const bad=micBad(r);if(bad){micErr('err:'+bad);heard('');continue}}
+      if(!r.text){heard(noteSilent(r.reason)?'':'Nichts gehört. Noch einmal.');continue}
+      micHeard();
       text=r.text;addSpeak(r.dur,r.text);heard('');break}
     if(ended)break;
     pt.show=true;turns.push({w:'u',t:text,as:assisted});if(assisted)ses.st.as++;chat();
@@ -820,8 +917,56 @@ async function blockFix(){enter(4);eyebrow('Auswertung');const st=ses.st,td=dayN
     <p class="gloss">Morgen: <b>${esc(nsc[0])}</b>${np?' · Laut: '+esc(prLabel(np)):''}</p>`);
   hint('');await act({done:{label:'Fertig',key:' ',cls:'pri'}})}
 
+/* ---------- progress and forecast ---------- */
+const MILE=[[20,'Erstes kurzes Gespräch','eine Minute Smalltalk mit einem Fremden'],[42,'Alltag ohne Hilfe','bestellen, bezahlen, nach dem Weg fragen'],[90,'Freies Alltagsgespräch','10 bis 15 Minuten am Stück']];
+const RW=[0,.2,.4,.7,1,1];
+const deDate=d=>new Date(d*86400000).toLocaleDateString('de-DE',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'});
+const pc=x=>Math.round(100*clamp(x,0,1));
+function stats(){const td=dayNum(),tot=ORDER.length||1;let w=0,started=0,solid=0,own=0;
+  for(const id of ORDER){const st=S.items[id];if(!st)continue;started++;const r=clamp(st.r,1,5);w+=RW[r];if(r>=3)solid++;if(r>=5)own++}
+  let pw=0,fast=0;for(const p of D.patterns){const x=S.pat[p.id];if(!x)continue;pw+=clamp((x.best||0)/10,0,1);if((x.best||0)>=10)fast++}
+  const scs=new Set(S.log.filter(l=>l.sc&&l.tn>=2).map(l=>l.sc));
+  const pItems=w/tot,pPat=pw/D.patterns.length,pSc=scs.size/D.scenarios.length,pct=pc(.6*pItems+.2*pPat+.2*pSc);
+  // pace: units finished per calendar day over the last 14 days
+  const days=new Set(S.log.map(l=>l.d)),win=S.log.filter(l=>l.d>td-14&&l.m),doneU=S.cur-1;
+  let pace=1,basis='daily';
+  if(S.log.length>=2&&win.length){const span=clamp(td-Math.max(S.log[0].d,td-13)+1,1,14),adv=Math.max(1,S.cur-Math.min(S.cur-1,...win.map(l=>l.c)));pace=clamp(adv/span,.1,4);basis='own'}
+  else if(S.log.length>=2)basis='idle';
+  const miles=MILE.map(m=>{const left=m[0]-doneU;return{name:m[1],what:m[2],left,date:left>0?deDate(td+Math.ceil(left/pace)):null}});
+  let streak=0;for(let d=days.has(td)?td:td-1;days.has(d);d--)streak++;
+  const oks=S.log.filter(l=>l.ok!=null).slice(-5).map(l=>l.ok),lats=S.log.filter(l=>l.lat!=null).map(l=>l.lat);
+  return{pct,pItems,pPat,pSc,tot,started,solid,own,fast,scN:scs.size,pace,basis,miles,streak,dayN:days.size,
+    spMin:(x=>x>0?Math.max(1,Math.round(x/60)):0)(S.log.reduce((a,l)=>a+(l.sp||0),0)),turns:S.log.reduce((a,l)=>a+(l.tn||0),0),
+    ok:oks.length?Math.round(oks.reduce((a,b)=>a+b,0)/oks.length):null,lat:lats.length?lats[lats.length-1]:null,doneU}}
+function statsHtml(){const t=stats(),row=(l,x)=>`<div class="steprow"><span>${l}</span><i><b style="width:${pc(x)}%"></b></i><span class="num">${pc(x)} %</span></div>`,
+  cell=(v,l)=>`<div><span class="big num">${v}</span><span>${l}</span></div>`,per=t.pace>=.95?(t.pace>=1.5?String(Math.round(t.pace*10)/10).replace('.',',')+' Einheiten pro Tag':'jeden Tag'):'an etwa '+Math.max(1,Math.round(t.pace*7))+' von 7 Tagen';
+  return `<section class="card goal"><h3 class="sec-h">Dein Weg zum freien Gespräch</h3>
+    <p class="big num">${t.pct} %<small>geschafft · ${100-t.pct} % fehlen noch</small></p>
+    <div class="prog" role="img" aria-label="${t.pct} Prozent geschafft"><b style="width:${t.pct}%"></b></div>
+    <div class="steps" style="margin-top:16px">${row('Sätze',t.pItems)}${row('Satzmuster',t.pPat)}${row('Gespräche',t.pSc)}</div>
+    <h3 class="sec-h" style="margin-top:22px">Ab wann du was kannst</h3>
+    <ul class="miles">${t.miles.map(m=>`<li class="${m.left<=0?'done':''}"><span class="when">${m.left<=0?'Erreicht':m.date}</span><span class="what"><b>${m.name}</b> ${m.what}${m.left>0?` · noch ${m.left} Einheit${m.left===1?'':'en'}`:''}</span></li>`).join('')}</ul>
+    <p class="note">${t.basis==='own'?`Gerechnet mit deinem Tempo der letzten 14 Tage: ${per}.`:t.basis==='idle'?'Du hast 14 Tage nicht geübt. Gerechnet ist, als würdest du ab heute jeden Tag üben.':'Gerechnet mit einer Einheit pro Tag. Nach ein paar Tagen rechnet die App mit deinem echten Tempo.'} Das ist eine Schätzung aus dem 90-Einheiten-Plan, kein Versprechen. Wer Einheiten vorzieht, ist früher da; jeder ausgelassene Tag schiebt alles nach hinten.</p>
+    ${S.log.length?`<h3 class="sec-h" style="margin-top:22px">Was bisher passiert ist</h3>
+    <div class="sum">${cell(t.dayN,'Übungstage')}${cell(t.streak,t.streak===1?'Tag in Folge':'Tage in Folge')}${cell(t.spMin,'Minuten gesprochen')}${cell(t.started+'<small>/ '+t.tot+'</small>','Sätze begonnen')}${cell(t.solid,'sicher abrufbar')}${cell(t.own,'von selbst benutzt')}${t.ok!=null?cell(t.ok+' %','Trefferquote, letzte Einheiten'):''}${t.lat!=null?cell((t.lat/1000).toFixed(1).replace('.',',')+' s','bis zum ersten Wort'):''}${cell(t.fast+'<small>/ '+D.patterns.length+'</small>','Muster auf Tempo')}${cell(t.scN+'<small>/ '+D.scenarios.length+'</small>','Gesprächsszenen')}${cell(t.turns,'eigene Sätze im Gespräch')}</div>`:''}
+  </section>`}
+/* Jump to another stage. Skipped sentences are not thrown away: they come back as recall checks over the next days. */
+function jumpStage(k){const td=dayNum(),p=PH[k];if(!p)return;let n=0;
+  if(p.d[0]>S.cur){const skip=new Set();PH.slice(0,k).forEach(q=>{for(let i=0;i<50;i++)skip.add('w'+((q.st-1)*50+i));for(let j=q.c[0];j<q.c[1];j++)skip.add('c'+j)});
+    for(const id of ORDER){if(!skip.has(id)||S.items[id])continue;S.items[id]={r:3,d:td+1+(n%10),i:3,e:2.5,l:0,n:0,f:td,k:1};n++}}
+  S.cur=p.d[0];if(S.lastDone===td)S.lastDone=0;save();renderHome();window.scrollTo(0,0);
+  toast('Etappe '+(k+1)+' gestartet.'+(n?' '+n+' übersprungene Sätze kommen in den nächsten Tagen als Abruf-Test.':''),6000)}
+async function micTest(){const out=$('#micOut'),b=$('#micTest');if(!cap.dict||!out||mic.sess)return;b.disabled=true;out.textContent='Mikro startet …';
+  const s=listen({silenceMs:1800,noSpeechMs:9000,maxMs:14000});
+  s.onLive=()=>{out.innerHTML='<span class="livedot"></span>Sag jetzt laut: <b>Hello, how are you?</b>'};if(s.t0)s.onLive();
+  s.onText=t=>{out.innerHTML='<span class="livedot"></span><b>'+esc(t)+'</b>'};
+  const r=await s.promise;if(ses)return;
+  if(r.text){cap.dictOff=false;cap.micWhy='';micHeard();renderHome();const o2=$('#micOut');if(o2)o2.innerHTML='<b>Das Mikrofon versteht dich.</b> Gehört: '+esc(r.text);return}
+  const c=micBad(r,true)||r.reason;if(c==='not_granted'||c==='unavailable'||c==='upstream_error'){cap.dictOff=true;cap.micWhy=micWhy(c)}
+  if(out.isConnected){b.disabled=false;out.innerHTML='<b>Nichts gehört.</b> '+esc(micWhy(c))}}
+
 /* ---------- home ---------- */
-function renderHome(){if(ses)return;tape.hidden=true;const td=dayNum(),doneToday=S.lastDone===td,pl=plan(doneToday?Math.max(1,S.cur-1):S.cur),due=dueList(td).length,q=doneToday?0:newQuota(pl,due,30,td);
+function renderHome(){if(ses)return;tape.hidden=true;const td=dayNum(),doneToday=S.lastDone===td,pl=plan(S.cur),due=dueList(td).length,q=newQuota(pl,due,30,td),lv=LV();
   barR.innerHTML=`<span class="chip">Tag <b class="num">${S.cur}</b></span>`;
   const P=D.patterns.find(p=>p.id===pl.pat)||D.patterns[0],pr=D.pron.find(p=>p.id===pl.pron)||D.pron[0],sc=SCDE[pl.sc]||[''];
   const first=!S.log.length&&!Object.keys(S.items).length,gap=lastGap(td);
@@ -833,20 +978,26 @@ function renderHome(){if(ses)return;tape.hidden=true;const td=dayNum(),doneToday
   const stat=(on,l)=>`<span class="st ${on?'yes':'no'}">${l}</span>`;
   view.innerHTML=`
   <section class="hero"><h1>${first?'Sprechen lernt man nur durch Sprechen.':doneToday?'Heute erledigt.':gap>=7?'Willkommen zurück.':'Tag '+S.cur+'. Mund auf.'}</h1>
-    <p>${first?'Jeden Tag 30 Minuten, fast alles davon laut. Du lernst fertige Sätze statt Vokabellisten, rufst sie aus dem Deutschen ab und benutzt sie danach im Gespräch'+(WEB&&!sampleOK()?'.':' mit Claude.'):doneToday?'Morgen geht es weiter. Wenn du noch Lust hast, kannst du eine Zusatzrunde mit Wiederholungen und Gespräch machen.':gap>=7?'Heute nur Bekanntes, nichts Neues. Du steigst dort wieder ein, wo es sitzt.':'Etappe '+pl.ph+' von 8. Ziel dieser Etappe: '+esc(pl.p.goal)+'.'}</p></section>
+    <p>${first?'Jeden Tag 30 Minuten, fast alles davon laut. Du lernst fertige Sätze statt Vokabellisten, rufst sie aus dem Deutschen ab und benutzt sie danach im Gespräch'+(WEB&&!sampleOK()?'.':' mit Claude.'):doneToday?'Regulär geht es morgen weiter. Wenn du mehr willst, zieh die nächste Einheit vor oder mach eine Zusatzrunde nur mit Wiederholungen und Gespräch.':gap>=7?'Heute nur Bekanntes, nichts Neues. Du steigst dort wieder ein, wo es sitzt.':'Etappe '+pl.ph+' von 8. Ziel dieser Etappe: '+esc(pl.p.goal)+'.'}</p></section>
   <section class="card today">
-    <div class="today-h"><h2>${doneToday?'Zusatzrunde':'Einheit heute'}</h2><span class="chip">Etappe ${pl.ph} · ${esc(pl.p.goal)}</span></div>
+    <div class="today-h"><h2>${doneToday?'Nächste Einheit · Tag '+S.cur:'Einheit heute'}</h2><span class="chip">Etappe ${pl.ph} · ${esc(pl.p.goal)}</span></div>
     <ul class="plan">
       <li><span class="min">3 Min</span><span class="what">Laut</span><span class="detail"><b>${esc(prLabel(pr))}</b></span></li>
       <li><span class="min">11 Min</span><span class="what">Bausteine</span><span class="detail"><b>${q}</b> neue Sätze, <b>${due}</b> zur Wiederholung fällig</span></li>
       <li><span class="min">4 Min</span><span class="what">Muster</span><span class="detail"><b>${esc(P.tpl)}</b> ${esc(P.de)}</span></li>
-      <li><span class="min">8 Min</span><span class="what">Gespräch</span><span class="detail"><b>${esc(sc[0])}</b></span></li>
+      <li><span class="min">8 Min</span><span class="what">Gespräch</span><span class="detail"><b>${esc(sc[0])}</b> · mit: ${esc(persona({id:pl.sc}).label)}</span></li>
       <li><span class="min">4 Min</span><span class="what">Auswertung</span><span class="detail">höchstens drei Korrekturen, jede sprichst du nach</span></li>
     </ul>
     ${S.name?'':`<label class="field">Dein Vorname (kommt in Sätzen wie „I'm …“ vor)<input type="text" id="nameIn" maxlength="24" autocomplete="given-name"><span class="err" id="nameErr" hidden>Bitte trag deinen Vornamen ein.</span></label>`}
-    <div class="cta"><button class="btn" id="go30" type="button" ${ready?'':'disabled'}>${ready?(doneToday?'Zusatzrunde starten':'Einheit starten')+' · 30 Min':'Lade deinen Stand …'}</button>
+    <div class="lvl"><div class="lvl-h"><span>Schwierigkeit</span><div class="seg3" role="group" aria-label="Schwierigkeit">${[1,2,3].map(i=>`<button type="button" data-lv="${i}" class="${lv===i?'on':''}" aria-pressed="${lv===i}">${LVN[i-1]}</button>`).join('')}</div></div>
+      <p class="note">${LVD[lv-1]}</p>
+      ${pl.ph<8&&!pl.over?`<p class="note">Inhalt zu leicht? <button class="link" id="skipSt" type="button">Direkt zu Etappe ${pl.ph+1} springen</button></p>`:''}</div>
+    <div class="cta">${doneToday?`<button class="btn" id="goNext" type="button" ${ready?'':'disabled'}>${ready?'Nächste Einheit vorziehen · 30 Min':'Lade deinen Stand …'}</button>
+      <button class="btn ghost" id="go30" type="button" ${ready?'':'disabled'}>Zusatzrunde · 30 Min</button>`
+      :`<button class="btn" id="go30" type="button" ${ready?'':'disabled'}>${ready?'Einheit starten · 30 Min':'Lade deinen Stand …'}</button>`}
       <button class="btn ghost" id="go10" type="button" ${ready?'':'disabled'}>Nur 10 Min</button></div>
   </section>
+  ${statsHtml()}
   ${first?`<section><h3 class="sec-h">So läuft eine Einheit</h3><ol class="how">
     <li>${TOUCH?'<b>Der rote Knopf unten ist dein Mikrofon.</b> Antippen, sprechen, die App hört von selbst auf.':'<b>Leertaste ist dein Mikrofonknopf.</b> Drücken, sprechen, die App hört von selbst auf.'}</li>
     <li><b>Die App prüft, ob eine Maschine dich versteht.</b> Sie zeigt „Verstanden“, „Fast“ oder „Nicht verstanden“ und markiert die fehlenden Wörter. Eine Aussprache-Note gibt es nicht, weil das niemand ehrlich aus Text ablesen kann.</li>
@@ -864,7 +1015,9 @@ function renderHome(){if(ses)return;tape.hidden=true;const td=dayNum(),doneToday
   </div>
   <section><h3 class="sec-h">Was in dieser Ansicht funktioniert</h3>
     <div class="status">${stat(micOK(),'Mikrofon prüft dich')}${stat(audioOK(),'Vorbild-Stimme')}${stat(sampleOK(),'Gespräch mit Claude')}${stat(cap.remote,cap.remote?'Fortschritt gesichert':'Fortschritt nur auf diesem Gerät')}</div>
-    ${ready&&!micOK()?(WEB?'<p class="note" style="margin-top:10px"><b>Dieser Browser erkennt keine Sprache.</b> Öffne die App auf dem iPhone in Safari und auf Android in Chrome, dann hört sie dir zu. Hier sprichst du trotzdem laut und bewertest dich selbst.</p>':'<p class="note" style="margin-top:10px"><b>Kein Mikrofon in dieser Ansicht.</b> Öffne die App auf claude.ai in Chrome oder im Hauptfenster der Claude-App, dann hört sie dir zu. Hier sprichst du trotzdem laut und bewertest dich selbst.</p>'):''}
+    ${ready&&cap.dict?`<div class="row" style="margin-top:12px"><button class="quiet" id="micTest" type="button">Mikrofon testen</button></div><p class="note" id="micOut" style="margin-top:8px" aria-live="polite">${cap.dictOff&&cap.micWhy?'<b>Das Mikrofon ist aus.</b> '+esc(cap.micWhy)+' Danach hier testen, dann schaltet es sich wieder ein.':'Ein Satz zur Probe zeigt, ob die App dich auf diesem Gerät versteht.'}</p>`:''}
+    ${WEB&&window.claude.web.inapp?'<p class="note" style="margin-top:10px"><b>Du bist im Browser einer anderen App.</b> Dort funktioniert das Mikrofon meistens nicht. Öffne die Seite über das Menü in Chrome oder Safari.</p>':''}
+    ${ready&&!cap.dict?(WEB?'<p class="note" style="margin-top:10px"><b>Dieser Browser erkennt keine Sprache.</b> Öffne die App auf dem iPhone in Safari und auf Android in Chrome, dann hört sie dir zu. Hier sprichst du trotzdem laut und bewertest dich selbst.</p>':'<p class="note" style="margin-top:10px"><b>Kein Mikrofon in dieser Ansicht.</b> Öffne die App auf claude.ai in Chrome oder im Hauptfenster der Claude-App, dann hört sie dir zu. Hier sprichst du trotzdem laut und bewertest dich selbst.</p>'):''}
     ${WEB&&ready&&!sampleOK()?'<p class="note" style="margin-top:10px"><b>Gespräch nach Drehbuch.</b> Ohne Claude-Schlüssel stellt dir die App im Gesprächsblock drei feste Sätze pro Szene. Mit einem Schlüssel (unter Einstellungen) antwortet Claude frei und wertet dein Gespräch aus.</p>':''}
   </section>
   ${WEB&&TOUCH&&!window.claude.web.standalone()?`<section class="card"><h3 class="sec-h">Als App auf den Startbildschirm</h3><p class="note">${window.claude.web.android?'In Chrome oben rechts auf <b>⋮</b> tippen, dann <b>Zum Startbildschirm hinzufügen</b> oder <b>App installieren</b>.':'In Safari unten auf das <b>Teilen-Symbol</b> tippen, dann <b>Zum Home-Bildschirm</b>.'} Danach startet Mundwerk wie eine normale App, ohne Adressleiste.</p></section>`:''}
@@ -873,6 +1026,12 @@ function renderHome(){if(ses)return;tape.hidden=true;const td=dayNum(),doneToday
     <label class="field">Sprechtempo der Stimme <span class="num" id="rateV">${S.set.rate.toFixed(2).replace('.',',')}×</span><input type="range" id="setRate" min="0.7" max="1.2" step="0.05" value="${S.set.rate}"></label>
     ${cap.tts?`<label class="field">Stimme für Vorbild-Sätze<select id="setVoice">${['buttery','airy','glassy','rounded'].map(v=>`<option ${S.set.voice===v?'selected':''}>${v}</option>`).join('')}</select></label>
     <label class="field">Stimme im Gespräch<select id="setPVoice">${['glassy','airy','buttery','rounded'].map(v=>`<option ${S.set.pvoice===v?'selected':''}>${v}</option>`).join('')}</select></label>`:''}
+    ${!cap.tts&&synthOK()?(()=>{const vl=voiceList(),nf=vl.filter(x=>x.g==='f').length,nmm=vl.filter(x=>x.g==='m').length,mv=S.set.mv||'alt',o=(v,l,cur)=>`<option value="${esc(v)}" ${cur===v?'selected':''}>${esc(l)}</option>`;
+      return `<label class="field">Stimme für Vorbild-Sätze<select id="setMV">${o('alt','Abwechselnd Frau und Mann',mv)}${o('f','Immer eine Frau',mv)}${o('m','Immer ein Mann',mv)}${vl.map(x=>o('n:'+x.name,x.name+' · '+({US:'amerikanisch',GB:'britisch',AU:'australisch',IN:'indisch',IE:'irisch',ZA:'südafrikanisch'}[x.acc]||x.acc),mv)).join('')}</select></label>
+    <label class="field">Gesprächspartner<select id="setPG">${o('auto','Wechselt je Szene: mal Frau, mal Mann',S.set.pg||'auto')}${o('f','Immer eine Frau',S.set.pg||'auto')}${o('m','Immer ein Mann',S.set.pg||'auto')}</select></label>
+    <label class="field">Sprechtempo im Gespräch<select id="setPT">${o('auto','Passend zur Szene',S.set.ptempo||'auto')}${o('slow','Langsam',S.set.ptempo||'auto')}${o('norm','Normal',S.set.ptempo||'auto')}${o('fast','Schnell',S.set.ptempo||'auto')}</select></label>
+    <div class="field wide"><span class="note">Die Stimmen kommen von deinem Gerät: ${vl.length} englische gefunden, davon ${nf} als Frau und ${nmm} als Mann erkannt. Klingt es blechern, lade bessere Stimmen aufs Gerät. iPhone: Einstellungen › Bedienungshilfen › Gesprochene Inhalte › Stimmen › Englisch, dort eine Stimme mit „Erweitert“ oder „Premium“ laden. Android: Einstellungen › Sprachausgabe › Google-Sprachdienste › Stimmdaten installieren. Danach diese Seite neu laden und die Stimme hier auswählen.</span></div>`})():''}
+    <label class="field">Etappe<select id="setStage">${PH.map((p,i)=>`<option value="${i}" ${pl.ph===i+1?'selected':''}>${i+1} · ${esc(p.goal)}</option>`).join('')}</select></label>
     <label class="check"><input type="checkbox" id="setShow" ${S.set.showText?'checked':''}><span>Im Gespräch den Text von Claude sofort zeigen. Aus ist besser fürs Hörverstehen.</span></label>
     <div class="field"><span>Fortschritt</span><button class="quiet danger" id="reset" type="button">Alles zurücksetzen</button></div>
     ${WEB?`<div class="field wide"><span>Sicherung <span class="muted">· dein Stand liegt nur auf diesem Gerät</span></span>
@@ -882,13 +1041,21 @@ function renderHome(){if(ses)return;tape.hidden=true;const td=dayNum(),doneToday
       <div class="row"><button class="quiet" id="keySave" type="button">Speichern und testen</button>${window.claude.web.hasKey()?'<button class="quiet" id="keyDel" type="button">Entfernen</button>':''}</div>
       <span class="note">Den Schlüssel legst du selbst in der Claude Console (platform.claude.com) an. Er bleibt auf diesem Gerät und geht nur an api.anthropic.com. Das Gespräch kostet dann ein paar Cent pro Einheit über dein Anthropic-Konto; setz dort ein Ausgabenlimit.</span></div>`:''}
   </div></details>`;
-  const start=m=>{let n=S.name;const inp=$('#nameIn');if(inp){n=inp.value.trim();if(!n){$('#nameErr').hidden=false;inp.focus();return}S.name=n.slice(0,24);save()}primeAudio();startSession(m)};
+  const start=(m,ahead)=>{let n=S.name;const inp=$('#nameIn');if(inp){n=inp.value.trim();if(!n){$('#nameErr').hidden=false;inp.focus();return}S.name=n.slice(0,24);save()}primeAudio();startSession(m,ahead)};
   $('#go30').addEventListener('click',()=>start(30));$('#go10').addEventListener('click',()=>start(10));
+  if($('#goNext'))$('#goNext').addEventListener('click',()=>start(30,true));
+  view.querySelectorAll('.seg3 button').forEach(b=>b.addEventListener('click',()=>{S.set.lvl=+b.dataset.lv;save();const y=window.scrollY;renderHome();window.scrollTo(0,y)}));
+  if($('#skipSt')){let arm=0;$('#skipSt').addEventListener('click',e=>{const b=e.currentTarget;if(now()-arm<4500){jumpStage(pl.ph);return}arm=now();b.textContent='Wirklich springen? Nochmal tippen';setTimeout(()=>{if(b.isConnected)b.textContent='Direkt zu Etappe '+(pl.ph+1)+' springen'},4500)})}
+  $('#setStage').addEventListener('change',e=>{const k=+e.target.value;if(k===pl.ph-1)return;if(confirm('Zu Etappe '+(k+1)+' wechseln? Dein Lernstand bleibt erhalten.'))jumpStage(k);else e.target.value=String(pl.ph-1)});
+  if($('#micTest'))$('#micTest').addEventListener('click',micTest);
   $('#setName').addEventListener('change',e=>{S.name=e.target.value.trim().slice(0,24);save()});
   $('#setRate').addEventListener('input',e=>{S.set.rate=+e.target.value;$('#rateV').textContent=S.set.rate.toFixed(2).replace('.',',')+'×'});
   $('#setRate').addEventListener('change',()=>{save();say('This is how fast I speak.')});
   if($('#setVoice')){$('#setVoice').addEventListener('change',e=>{S.set.voice=e.target.value;save();say('Nice to meet you.')});
     $('#setPVoice').addEventListener('change',e=>{S.set.pvoice=e.target.value;save();say('Hi there! What can I get you?',{voice:S.set.pvoice})})}
+  if($('#setMV')){$('#setMV').addEventListener('change',e=>{S.set.mv=e.target.value;save();say('Nice to meet you. How are you today?')});
+    const demo=()=>{const w=persona({id:26});say('Excuse me, is this the right platform for the airport train?',{who:w,rate:w.rate})};
+    $('#setPG').addEventListener('change',e=>{S.set.pg=e.target.value;save();demo()});$('#setPT').addEventListener('change',e=>{S.set.ptempo=e.target.value;save();demo()})}
   if(WEB)wireWeb();
   $('#setShow').addEventListener('change',e=>{S.set.showText=e.target.checked;save()});
   let armed=0;$('#reset').addEventListener('click',e=>{const b=e.currentTarget;if(now()-armed<4000){const keep=S.set,nme=S.name;S=fresh();S.set=keep;S.name=nme;save();renderHome();toast('Fortschritt zurückgesetzt.');return}armed=now();b.textContent='Wirklich alles löschen? Nochmal klicken';setTimeout(()=>{if(b.isConnected)b.textContent='Alles zurücksetzen'},4000)})}
